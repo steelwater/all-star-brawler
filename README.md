@@ -15,8 +15,9 @@ The prototype uses **Godot 4.7.2 stable** and **GDScript**. It includes:
 - A local Fighters Library with names, color/weapon customization, previews, editing, duplication, and confirmed deletion
 - An eight-spawn test arena and safe fallback spawns for stages with fewer authored points
 - A moving Freeway stage whose road drains health
+- An in-game Stage Builder and local Arena Library with a remixable Woodland Ridge example
 
-General user-file importing, armor, stage creation, networking, progression, mobile controls, and production packaging remain outside this prototype. A curated set of seven CC0 Kenney assets is bundled with the Library.
+General user-file importing, armor, networking, progression, mobile controls, and production packaging remain outside this prototype. A curated set of seven CC0 Kenney assets is bundled with the Library.
 
 ## Run the prototype
 
@@ -39,6 +40,16 @@ Choose a target slot and **Use Fighter**, then set Human/CPU, difficulty and tea
 The Arena displays a non-colliding hills, castle, and tree sample from the bundled catalog. Source licenses, exact file hashes, categories, and tags live in `scripts/asset_catalog.gd`; see [Milestone 3B integration and verification](docs/milestone-3b-assets.md).
 
 Records live in Godot's `user://library/items` directory and survive game restarts. They are separate from packaged resources and Git. See [Library architecture and verification](docs/library-system.md).
+
+## Stage Builder and Arena Library
+
+Click **Stage Builder (F4)** or press `F4`. A new arena starts with a floor and eight spawn markers. Choose a background and add platforms or props from the bundled collection. Drag an element in the preview or select it in the element list and adjust its position and size. Use **Duplicate** and **Remove** to revise the layout. Turn on **Foreground** for a translucent prop that appears in front of fighters. Props and backgrounds are decorative. Platforms are solid.
+
+Keep all eight spawn markers inside the arena, spaced apart, and above a platform with room to land. This supports all match sizes. If the builder flags a marker, move it or adjust the platform below it. Give the arena a name and choose **Save Arena**. Use **Open Arena** to reopen a saved arena or start from **Woodland Ridge**, an example using the CC0 Kenney Background Elements pack.
+
+Choose a saved arena in **Match Setup → Arena** or use **Save & Choose for Match** from the builder. Set your fighter slots and start the match. Saved arenas use versioned JSON and bundled Library asset IDs in `user://library/arenas`. Unreadable files stay on disk and are reported in the builder.
+
+This feature is available in development builds of `0.1.0-dev`.
 
 ## Controls
 
@@ -74,6 +85,7 @@ Run the focused headless test from the repository root:
 godot --headless --path . --script res://tests/smoke_test.gd
 godot --headless --path . --script res://tests/library_test.gd
 godot --headless --path . --script res://tests/asset_test.gd --fixed-fps 60
+godot --headless --path . --script res://tests/arena_test.gd --fixed-fps 60
 ```
 
 It covers the legacy combat moves, shared controller path, difficulty profiles, CPU-only combat, team-aware damage and targeting, friendly fire, team victory, 4-player, 3-vs-3, and 8-player configurations, plus authored and fallback spawns.
