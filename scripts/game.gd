@@ -23,6 +23,11 @@ var fighters: Array[Fighter] = []
 var slot_configs: Array[FighterSlotConfig] = []
 var match_manager: MatchManager
 var stage_index := 0
+var arena_store := ArenaStore.new()
+var stage_builder: StageBuilder
+var builder_button: Button
+var arena_selector: OptionButton
+var active_arena: Dictionary = {}
 var reset_pending := false
 var round_generation := 0
 var setup_panel: PanelContainer
@@ -46,18 +51,23 @@ func _ready() -> void:
 	_create_default_slots()
 	_build_setup_panel()
 	_build_library()
+	_build_stage_builder()
 	setup_button.pressed.connect(_show_setup)
 	configure_match(slot_configs, MatchManager.MatchMode.FREE_FOR_ALL, false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if library_panel != null and library_panel.visible:
+	if library_panel.visible or stage_builder.visible:
 		return
 	var key_event := event as InputEventKey
 	var is_new_key_press := key_event != null and key_event.pressed and not key_event.echo
 	var menu_button: bool = event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START
 	if menu_button or (is_new_key_press and key_event.physical_keycode == KEY_F3):
 		_show_library()
+		get_viewport().set_input_as_handled()
+		return
+	if is_new_key_press and key_event.physical_keycode == KEY_F4:
+		_show_stage_builder()
 		get_viewport().set_input_as_handled()
 		return
 	if reset_pending and is_new_key_press and not setup_panel.visible:
@@ -86,12 +96,17 @@ func _unhandled_input(event: InputEvent) -> void:
 func configure_match(slots: Array[FighterSlotConfig], match_mode: int, friendly_fire: bool) -> void:
 	slot_configs = slots.slice(0, MatchManager.MAX_FIGHTERS)
 	match_manager.configure(slot_configs, match_mode, friendly_fire)
-	load_stage(stage_index)
+	_start_round(stage_index, active_arena)
 
 
 func load_stage(new_stage_index: int) -> void:
+	_start_round(clampi(new_stage_index, 0, 1), {})
+
+
+func _start_round(new_stage_index: int, arena: Dictionary) -> void:
 	round_generation += 1
-	stage_index = clampi(new_stage_index, 0, 1)
+	stage_index = new_stage_index
+	active_arena = arena
 	reset_pending = false
 	round_label.text = ""
 	for fighter in fighters:
@@ -102,7 +117,12 @@ func load_stage(new_stage_index: int) -> void:
 		world_weapon.queue_free()
 	if current_stage != null:
 		current_stage.queue_free()
-	current_stage = (ARENA_SCENE if stage_index == 0 else FREEWAY_SCENE).instantiate()
+	if active_arena.is_empty():
+		current_stage = (ARENA_SCENE if stage_index == 0 else FREEWAY_SCENE).instantiate()
+	else:
+		var custom := CustomArena.new()
+		custom.layout = active_arena.payload
+		current_stage = custom
 	current_stage.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(current_stage)
 	move_child(current_stage, 0)
@@ -110,7 +130,7 @@ func load_stage(new_stage_index: int) -> void:
 	for slot in slot_configs:
 		if slot.is_enabled():
 			active_slots.append(slot)
-	var spawn_points := _resolve_spawn_points(current_stage, active_slots.size())
+	var spawn_points: Array[Vector2] = _resolve_spawn_points(current_stage, active_slots.size()) if active_arena.is_empty() else current_stage.get_spawn_points()
 	var used_spawn_indexes: Dictionary = {}
 	for index in active_slots.size():
 		var slot := active_slots[index]
@@ -123,14 +143,14 @@ func load_stage(new_stage_index: int) -> void:
 		used_spawn_indexes[spawn_index] = true
 		_spawn_fighter(slot, spawn_points[spawn_index])
 	stage_label.text = "%s  •  %s" % [
-		"Arena" if stage_index == 0 else "Freeway",
+		active_arena.get("display_name", "Arena" if stage_index == 0 else "Freeway"),
 		"Free For All" if match_manager.match_mode == MatchManager.MatchMode.FREE_FOR_ALL else "Team Battle",
 	]
 	_refresh_status()
 
 
 func reset_round() -> void:
-	load_stage(stage_index)
+	_start_round(stage_index, active_arena)
 
 
 func _spawn_fighter(slot: FighterSlotConfig, spawn_position: Vector2) -> void:
@@ -272,6 +292,14 @@ func _build_setup_panel() -> void:
 	friendly_fire_toggle = CheckButton.new()
 	friendly_fire_toggle.text = "Hit Teammates"
 	rules.add_child(friendly_fire_toggle)
+	var arena_label := Label.new()
+	arena_label.text = "Arena"
+	rules.add_child(arena_label)
+	arena_selector = OptionButton.new()
+	arena_selector.custom_minimum_size.x = 225
+	arena_selector.fit_to_longest_item = false
+	arena_selector.clip_text = true
+	rules.add_child(arena_selector)
 	setup_grid = GridContainer.new()
 	setup_grid.columns = 5
 	setup_grid.add_theme_constant_override("h_separation", 12)
@@ -363,6 +391,7 @@ func _show_setup() -> void:
 	if library_panel != null and library_panel.visible:
 		return
 	setup_message.text = ""
+	_refresh_arena_choices()
 	_refresh_character_choices()
 	_refresh_setup_mode()
 	setup_panel.show()
@@ -415,6 +444,20 @@ func _apply_setup() -> void:
 	if selected_mode == MatchManager.MatchMode.TEAM_BATTLE and teams.size() < 2:
 		setup_message.text = "Team Battle needs at least two teams."
 		return
+	var selection: String = arena_selector.get_selected_metadata()
+	var pending_arena: Dictionary = {}
+	if selection == StageBuilder.SAMPLE_ID:
+		pending_arena = {"id": selection, "display_name": StageBuilder.SAMPLE_NAME, "payload": ArenaLayout.starter(true)}
+	elif selection not in ["arena", "freeway"]:
+		pending_arena = arena_store.get_arena(selection)
+		if pending_arena.is_empty():
+			setup_message.text = arena_store.last_error
+			return
+	if not pending_arena.is_empty():
+		var error := ArenaLayout.validate(pending_arena.payload, enabled_count)
+		if not error.is_empty():
+			setup_message.text = error
+			return
 	var pending_fighters: Array[Dictionary] = []
 	for row in setup_rows:
 		var character: OptionButton = row["character"]
@@ -438,6 +481,8 @@ func _apply_setup() -> void:
 		slot_configs[index].team_id = pending_teams[index]
 	_hide_setup()
 	var allow_team_hits := selected_mode == MatchManager.MatchMode.TEAM_BATTLE and friendly_fire_toggle.button_pressed
+	active_arena = pending_arena
+	stage_index = 1 if selection == "freeway" else 0
 	configure_match(slot_configs, selected_mode, allow_team_hits)
 
 
@@ -506,3 +551,58 @@ func _choose_library_fighter(id: String, slot_index: int) -> void:
 			choice.select(index)
 	choice.grab_focus()
 	setup_message.text = "Fighter selected. Choose control and team, then Start Match."
+
+
+func _refresh_arena_choices(preferred: String = "") -> void:
+	if preferred.is_empty():
+		preferred = active_arena.get("id", "arena" if stage_index == 0 else "freeway")
+	arena_selector.clear()
+	_add_arena_choice("Arena", "arena", preferred)
+	_add_arena_choice("Freeway", "freeway", preferred)
+	_add_arena_choice(StageBuilder.SAMPLE_NAME + " (Example)", StageBuilder.SAMPLE_ID, preferred)
+	for record in arena_store.list_arenas():
+		_add_arena_choice(record.display_name, record.id, preferred)
+
+
+func _add_arena_choice(title: String, id: String, preferred: String) -> void:
+	arena_selector.add_item(title)
+	var index := arena_selector.item_count - 1
+	arena_selector.set_item_metadata(index, id)
+	if id == preferred:
+		arena_selector.select(index)
+
+
+func _build_stage_builder() -> void:
+	stage_builder = StageBuilder.new()
+	stage_builder.store = arena_store
+	$HUD.add_child(stage_builder)
+	stage_builder.closed.connect(_close_stage_builder)
+	stage_builder.arena_chosen.connect(func(id: String) -> void:
+		_close_stage_builder()
+		_show_setup()
+		_refresh_arena_choices(id)
+		arena_selector.grab_focus())
+	builder_button = Button.new()
+	builder_button.text = "Stage Builder (F4)"
+	builder_button.position = Vector2(24, 195)
+	builder_button.custom_minimum_size = Vector2(140, 42)
+	builder_button.pressed.connect(_show_stage_builder)
+	$HUD/SafeArea.add_child(builder_button)
+
+
+func _show_stage_builder() -> void:
+	if library_panel.visible or stage_builder.visible:
+		return
+	setup_panel.hide()
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	for world_weapon in get_tree().get_nodes_in_group("world_weapons"):
+		world_weapon.process_mode = Node.PROCESS_MODE_PAUSABLE
+	get_tree().paused = true
+	$HUD/SafeArea.hide()
+	stage_builder.open()
+
+
+func _close_stage_builder() -> void:
+	stage_builder.hide()
+	$HUD/SafeArea.show()
+	_hide_setup()
